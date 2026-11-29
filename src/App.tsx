@@ -385,6 +385,9 @@ function Shell() {
     setShowList(false);
   };
 
+  // Senast ändrade texten (inte den som är öppen nu), för knappen "Senast".
+  const latest = docs?.find((d) => d.id !== activeId && d.content_text.trim());
+
   const onSelect = (id: string) => {
     setActiveId(id);
     setShowList(false);
@@ -538,6 +541,8 @@ function Shell() {
           onEmptied={onEmptied}
           onRenameTag={onRenameTag}
           onDelete={() => onDelete(activeId)}
+          latest={latest}
+          onOpenLatest={() => latest && onSelect(latest.id)}
         />
       </div>
       {trashed && (
@@ -656,7 +661,11 @@ function Editor({
   onEmptied,
   onRenameTag,
   onDelete,
+  latest,
+  onOpenLatest,
 }: {
+  latest?: DocSummary;
+  onOpenLatest: () => void;
   docId: string;
   allTags: string[];
   onBack: () => void;
@@ -1053,6 +1062,11 @@ function Editor({
         </div>
       </header>
       <div className="save-box-wrap">
+        {latest && (
+          <button type="button" className="save-box secondary" onClick={onOpenLatest} title={`Öppna "${latest.title || "Namnlöst"}"`}>
+            Senast
+          </button>
+        )}
         <button type="button" className="save-box secondary" onClick={onCopy}>
           {copyMsg || "Kopiera"}
         </button>
