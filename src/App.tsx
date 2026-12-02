@@ -5,6 +5,7 @@ import {
   useState,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import type { Session } from "@supabase/supabase-js";
@@ -385,6 +386,67 @@ function Shell() {
     setShowList(false);
   };
 
+  // Markerade texter för att slå ihop, i den ordning de markerades.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [mergeMsg, setMergeMsg] = useState("");
+  const selecting = selectMode || selected.length > 0;
+  const toggleSelected = (id: string) =>
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const stopSelecting = () => {
+    setSelected([]);
+    setSelectMode(false);
+    setMenu(null);
+  };
+
+  useEffect(() => {
+    if (!selecting && !menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (menu) setMenu(null);
+        else stopSelecting();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selecting, menu]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest(".ctx-menu")) setMenu(null);
+    };
+    document.addEventListener("pointerdown", close);
+    return () => document.removeEventListener("pointerdown", close);
+  }, [menu]);
+
+  // Slå ihop: en ny text med varje texts rubrik och innehåll, i markeringsordning. Originalen ligger kvar.
+  const onMerge = async (ids: string[]) => {
+    setMenu(null);
+    const parts = ids.map((id) => docs?.find((d) => d.id === id)).filter((d): d is DocSummary => !!d);
+    if (parts.length < 2 || !supabase) return;
+    const text = parts.map((d) => `${d.title || "Namnlöst"}\n\n${d.content_text.trim()}`).join("\n\n\n");
+    const title = `${parts[0].title || "Namnlöst"} (sammanslagen)`;
+    const tags = [...new Set(parts.map((d) => d.tag))];
+    const tag = tags.length === 1 ? tags[0] : null;
+    const id = crypto.randomUUID();
+    try {
+      await saveDoc({ id, title, content_html: textToHtml(text), content_text: text, mode: "plain", tag });
+    } catch {
+      setMergeMsg("Kunde inte slå ihop");
+      window.setTimeout(() => setMergeMsg(""), 2400);
+      return;
+    }
+    setDocs((prev) => [
+      { id, title, content_text: text, mode: "plain", tag, updated_at: new Date().toISOString() },
+      ...(prev ?? []),
+    ]);
+    stopSelecting();
+    setActiveId(id);
+    setShowList(false);
+  };
+
   // Senast ändrade texten (inte den som är öppen nu), för knappen "Senast".
   const latest = docs?.find((d) => d.id !== activeId && d.content_text.trim());
 
@@ -469,11 +531,24 @@ function Shell() {
             <img src="/favicon-32.png" alt="" className="brand-icon" />
             <span className="brand-word">.txt</span>
           </div>
+          <div className="head-actions">
+          <button
+            type="button"
+            className={`new-note ${selecting ? "on" : ""}`}
+            onClick={() => (selecting ? stopSelecting() : setSelectMode(true))}
+            aria-label="Markera texter att slå ihop"
+            title="Slå ihop texter"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 4v5a6 6 0 0 0 6 6M18 4v5a6 6 0 0 1-6 6v5M9 17l3 3 3-3" />
+            </svg>
+          </button>
           <button type="button" className="new-note" onClick={onNew} aria-label="Ny anteckning" title="Ny anteckning">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
+          </div>
         </div>
         <div className="search-wrap">
           <input
@@ -518,13 +593,58 @@ function Shell() {
             <NoteRow
               key={d.id}
               d={d}
-              active={d.id === activeId}
-              onSelect={() => onSelect(d.id)}
+              active={d.id === activeId && !selecting}
+              mark={selected.indexOf(d.id) + 1}
+              onSelect={(e) => {
+                if (selecting || e.metaKey || e.ctrlKey || e.shiftKey) toggleSelected(d.id);
+                else onSelect(d.id);
+              }}
+              onMenu={(x, y) => setMenu({ x, y, id: d.id })}
               onDelete={() => onDelete(d.id)}
               onTrash={() => onDelete(d.id)}
             />
           ))}
         </div>
+        {selecting && (
+          <div className="merge-bar">
+            <span className="merge-count">
+              {mergeMsg || (selected.length === 0 ? "Tryck på texter att slå ihop" : `${selected.length} markerade`)}
+            </span>
+            <button type="button" className="merge-cancel" onClick={stopSelecting}>
+              Avbryt
+            </button>
+            <button type="button" className="merge-go" disabled={selected.length < 2} onClick={() => void onMerge(selected)}>
+              Slå ihop
+            </button>
+          </div>
+        )}
+        {menu && (
+          <div className="ctx-menu" role="menu" style={{ left: Math.min(menu.x, window.innerWidth - 230), top: Math.min(menu.y, window.innerHeight - 150) }}>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                toggleSelected(menu.id);
+                setMenu(null);
+              }}
+            >
+              {selected.includes(menu.id) ? "Avmarkera" : "Markera"}
+            </button>
+            {(() => {
+              const ids = selected.includes(menu.id) ? selected : [...selected, menu.id];
+              return ids.length >= 2 ? (
+                <button type="button" role="menuitem" onClick={() => void onMerge(ids)}>
+                  Slå ihop {ids.length} texter
+                </button>
+              ) : null;
+            })()}
+            {selected.length > 0 && (
+              <button type="button" role="menuitem" onClick={stopSelecting}>
+                Avbryt markering
+              </button>
+            )}
+          </div>
+        )}
         {supabase && (
           <button type="button" className="signout" onClick={() => void supabase?.auth.signOut()}>
             Logga ut
@@ -561,13 +681,17 @@ function Shell() {
 function NoteRow({
   d,
   active,
+  mark,
   onSelect,
+  onMenu,
   onDelete,
   onTrash,
 }: {
   d: DocSummary;
   active: boolean;
-  onSelect: () => void;
+  mark: number;
+  onSelect: (e: ReactMouseEvent) => void;
+  onMenu: (x: number, y: number) => void;
   onDelete: () => void;
   onTrash: () => void;
 }) {
@@ -625,15 +749,22 @@ function NoteRow({
     >
       <button
         type="button"
-        className={`note-item ${active ? "active" : ""}`}
+        className={`note-item ${active ? "active" : ""} ${mark ? "marked" : ""}`}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          start.current = null;
+          setDx(0);
+          onMenu(e.clientX, e.clientY);
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        onClick={() => {
-          if (!dragging && Math.abs(dx) < 4) onSelect();
+        onClick={(e) => {
+          if (!dragging && Math.abs(dx) < 4) onSelect(e);
         }}
       >
+        {mark > 0 && <span className="note-mark">{mark}</span>}
         <span className="note-title">{d.title || "Namnlöst"}</span>
         <span className="note-meta">
           <span className="note-time">{timeAgo(d.updated_at)}</span>
