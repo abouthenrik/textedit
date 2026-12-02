@@ -534,7 +534,7 @@ function Shell() {
           <div className="head-actions">
           <button
             type="button"
-            className={`new-note ${selecting ? "on" : ""}`}
+            className={`new-note merge-btn ${selecting ? "on" : ""}`}
             onClick={() => (selecting ? stopSelecting() : setSelectMode(true))}
             aria-label="Markera texter att slå ihop"
             title="Slå ihop texter"
