@@ -54,6 +54,70 @@ const textToHtml = (t: string) =>
     .map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`)
     .join("");
 
+// --- Google Docs: skapa ett Google-dokument av texten (bara filer appen själv skapar, scope drive.file) ---
+const GOOGLE_CLIENT_ID = "638600593062-cgmp90hkg5aal05g3nvpng2ggnapipp6.apps.googleusercontent.com";
+type GTokenResponse = { access_token?: string; expires_in?: number; error?: string };
+type GTokenClient = { requestAccessToken: (o?: { prompt?: string }) => void; callback: (r: GTokenResponse) => void };
+type GWindow = Window & {
+  google?: { accounts: { oauth2: { initTokenClient: (c: object) => GTokenClient } } };
+};
+let gisLoading: Promise<void> | null = null;
+const loadGis = () =>
+  (gisLoading ??= new Promise<void>((resolve, reject) => {
+    if ((window as GWindow).google?.accounts) return resolve();
+    const el = document.createElement("script");
+    el.src = "https://accounts.google.com/gsi/client";
+    el.async = true;
+    el.onload = () => resolve();
+    el.onerror = () => {
+      gisLoading = null;
+      reject(new Error("Kunde inte ladda Google"));
+    };
+    document.head.appendChild(el);
+  }));
+let gToken: { value: string; until: number } | null = null;
+let gClient: GTokenClient | null = null;
+
+/** Ger en giltig Google-nyckel. Måste anropas direkt från ett klick (Google öppnar annars inte sitt fönster). */
+function googleToken(): Promise<string> {
+  if (gToken && gToken.until > Date.now() + 60_000) return Promise.resolve(gToken.value);
+  const g = (window as GWindow).google;
+  if (!g) return Promise.reject(new Error("Google är inte laddat än"));
+  return new Promise((resolve, reject) => {
+    const onToken = (r: GTokenResponse) => {
+      if (!r.access_token) return reject(new Error(r.error || "Inget svar från Google"));
+      gToken = { value: r.access_token, until: Date.now() + (r.expires_in ?? 3600) * 1000 };
+      resolve(r.access_token);
+    };
+    gClient ??= g.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: "https://www.googleapis.com/auth/drive.file",
+      callback: onToken,
+      error_callback: (e: { type?: string }) => reject(new Error(e.type || "Avbrutet")),
+    });
+    gClient.callback = onToken;
+    gClient.requestAccessToken({ prompt: "" });
+  });
+}
+
+async function createGoogleDoc(title: string, html: string): Promise<string> {
+  const token = await googleToken();
+  const boundary = "txt" + Math.random().toString(36).slice(2);
+  const meta = { name: title, mimeType: "application/vnd.google-apps.document" };
+  const body =
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
+    `--${boundary}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<html><body>${html}</body></html>\r\n--${boundary}--`;
+  const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  if (res.status === 401) gToken = null;
+  if (!res.ok) throw new Error(`Google svarade ${res.status}`);
+  const data = (await res.json()) as { id: string; webViewLink?: string };
+  return data.webViewLink ?? `https://docs.google.com/document/d/${data.id}/edit`;
+}
+
 /** Namn från innehållet: första raden med text, högst ca 50 tecken. */
 const titleFromText = (t: string) => {
   const line = t.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).find(Boolean) ?? "";
@@ -986,6 +1050,34 @@ function Editor({
 
   const [shareOpen, setShareOpen] = useState(false);
   const [shareMsg, setShareMsg] = useState("");
+  const [gdocLink, setGdocLink] = useState("");
+
+  // Ladda Googles inloggning i förväg när Spara-menyn öppnas, så klicket kan öppna Googles fönster direkt.
+  useEffect(() => {
+    if (shareOpen) loadGis().catch(() => {});
+  }, [shareOpen]);
+
+  const shareToGoogleDocs = async () => {
+    setShareOpen(false);
+    setGdocLink("");
+    setShareMsg("Skapar dokument…");
+    try {
+      await loadGis();
+      const title = doc.current.title || "Namnlöst";
+      const html = doc.current.mode === "rich" && doc.current.content_html ? doc.current.content_html : textToHtml(doc.current.content_text);
+      const link = await createGoogleDoc(title, html);
+      setShareMsg("");
+      // Öppna direkt om webbläsaren tillåter det, annars visas en länk.
+      const w = window.open(link, "_blank", "noopener");
+      if (!w) setGdocLink(link);
+      else setShareMsg("Skapat i Google Docs ✓");
+      window.setTimeout(() => setShareMsg((m) => (m.includes("✓") ? "" : m)), 2400);
+    } catch (err) {
+      const msg = (err as Error).message;
+      setShareMsg(/Avbrutet|popup_closed|access_denied/.test(msg) ? "" : "Kunde inte skapa dokumentet");
+      window.setTimeout(() => setShareMsg(""), 2800);
+    }
+  };
 
   // ElevenReader: telefonens delningsmeny med texten, välj ElevenReader där och lyssna.
   // Väldigt långa texter skickas som .txt-fil i stället, eftersom delningsmenyn inte klarar hur mycket text som helst.
@@ -1229,6 +1321,10 @@ function Editor({
                 Lyssna i ElevenReader
                 <small>Välj ElevenReader i delningsmenyn</small>
               </button>
+              <button type="button" role="menuitem" onClick={() => void shareToGoogleDocs()}>
+                Till Google Docs
+                <small>Ett nytt dokument i din Drive</small>
+              </button>
               <button type="button" role="menuitem" onClick={shareToGmail}>
                 Skicka med Gmail
                 <small>Texten i ett nytt mejl</small>
@@ -1239,6 +1335,11 @@ function Editor({
         <button type="button" className="save-box secondary" onClick={onDelete}>
           Släng
         </button>
+        {gdocLink && (
+          <a className="save-box gdoc-link" href={gdocLink} target="_blank" rel="noopener" onClick={() => setGdocLink("")}>
+            Öppna i Google Docs
+          </a>
+        )}
       </div>
       <div className="toolbar">
         {rich && (
