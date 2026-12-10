@@ -13,21 +13,34 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import {
-  deleteDoc,
+  deleteEmptyDoc,
+  deleteForever,
+  emptyTrash,
   fetchMyProfile,
   listDocs,
+  listTrash,
   loadDoc,
+  loadTrashedDoc,
   renameTag,
-  restoreDoc,
   saveDoc,
   supabase,
+  trashDoc,
+  untrashDoc,
   type Doc,
   type DocSummary,
   type Mode,
   type Profile,
+  type TrashedDoc,
 } from "./supabase";
 
 const DEBOUNCE_MS = 1000;
+const UNDO_MS = 5000;
+
+/** Anteckningar som just slängts. Editorn sparar inte en anteckning härifrån, så den inte skrivs tillbaka efter att den slängts. */
+const trashedIds = new Set<string>();
+
+const trashedWhen = (iso: string) =>
+  new Date(iso).toLocaleString("sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 type Status = "idle" | "dirty" | "saving" | "saved" | "error" | "offline";
 
 const newDoc = (id: string): Doc => ({
@@ -532,16 +545,36 @@ function Shell() {
     setDocs((prev) => (prev ?? []).filter((d) => d.id !== id));
   }, []);
 
-  // Senast slängda anteckningen, så den kan läggas tillbaka med "Ångra" en kort stund.
-  const [trashed, setTrashed] = useState<{ doc: Doc; summary: DocSummary } | null>(null);
+  // Toasten efter Släng: visas i exakt fem sekunder. Slängs en till under tiden ersätts den av en ny toast.
+  const [toast, setToast] = useState<{ summary: DocSummary; key: number } | null>(null);
   const undoTimer = useRef<number | undefined>(undefined);
+  const closeToast = useCallback(() => {
+    window.clearTimeout(undoTimer.current);
+    setToast(null);
+  }, []);
+
+  // Papperskorgen visas i sidofältet; en slängd anteckning kan läsas (inte redigeras) i stora fältet.
+  const [view, setView] = useState<"notes" | "trash">("notes");
+  const [trash, setTrash] = useState<TrashedDoc[] | undefined>(undefined);
+  const [trashOpenId, setTrashOpenId] = useState<string | null>(null);
+  const [trashMsg, setTrashMsg] = useState("");
+  const flashTrash = (m: string) => {
+    setTrashMsg(m);
+    window.setTimeout(() => setTrashMsg(""), 2800);
+  };
 
   const onDelete = useCallback(
     async (id: string) => {
       const summary = docsRef.current?.find((d) => d.id === id);
-      const full = summary ? await loadDoc(id).catch(() => null) : null;
+      if (!summary) return;
+      trashedIds.add(id);
+      try {
+        await trashDoc(id);
+      } catch {
+        trashedIds.delete(id);
+        return;
+      }
       fileHandles.delete(id);
-      await deleteDoc(id);
       setDocs((prev) => (prev ?? []).filter((d) => d.id !== id));
       if (id === activeId) {
         // Visa nästa senaste anteckning, inte en tom sida.
@@ -549,27 +582,93 @@ function Shell() {
         setActiveId(next?.id ?? crypto.randomUUID());
         setShowList(false);
       }
-      if (full && summary) {
-        setTrashed({ doc: full, summary });
-        window.clearTimeout(undoTimer.current);
-        undoTimer.current = window.setTimeout(() => setTrashed(null), 6000);
-      }
+      window.clearTimeout(undoTimer.current);
+      setToast({ summary, key: Date.now() });
+      undoTimer.current = window.setTimeout(() => setToast(null), UNDO_MS);
     },
     [activeId],
   );
 
-  const onUndo = async () => {
-    if (!trashed) return;
-    window.clearTimeout(undoTimer.current);
-    setTrashed(null);
-    await restoreDoc(trashed.doc, trashed.summary.updated_at);
+  /** Lägg tillbaka en anteckning i listan, på sin gamla plats (sorterat på senast ändrad). */
+  const putBack = (summary: DocSummary) => {
+    trashedIds.delete(summary.id);
     setDocs((prev) =>
-      [...(prev ?? []).filter((d) => d.id !== trashed.summary.id), trashed.summary].sort((a, b) =>
-        b.updated_at.localeCompare(a.updated_at),
-      ),
+      [...(prev ?? []).filter((d) => d.id !== summary.id), summary].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     );
-    setActiveId(trashed.doc.id);
+  };
+
+  const onUndo = async () => {
+    if (!toast) return;
+    const { summary } = toast;
+    closeToast();
+    try {
+      await untrashDoc(summary.id);
+    } catch {
+      return;
+    }
+    putBack(summary);
+    setActiveId(summary.id);
     setShowList(false);
+  };
+
+  const openTrash = () => {
+    stopSelecting();
+    setView("trash");
+    setTrash(undefined);
+    setTrashOpenId(null);
+    listTrash()
+      .then(setTrash)
+      .catch(() => setTrash([]));
+  };
+
+  const closeTrash = () => {
+    setView("notes");
+    setTrashOpenId(null);
+  };
+
+  const onRestore = async (t: TrashedDoc) => {
+    try {
+      await untrashDoc(t.id);
+    } catch {
+      flashTrash("Kunde inte återställa");
+      return;
+    }
+    if (toast?.summary.id === t.id) closeToast();
+    setTrash((prev) => (prev ?? []).filter((d) => d.id !== t.id));
+    const { deleted_at: _gone, ...summary } = t;
+    putBack(summary);
+    if (trashOpenId === t.id) setTrashOpenId(null);
+  };
+
+  const onDeleteForever = async (t: TrashedDoc) => {
+    if (!window.confirm(`Radera "${t.title || "Namnlöst"}" permanent? Det går inte att ångra.`)) return;
+    try {
+      await deleteForever(t.id);
+    } catch {
+      flashTrash("Kunde inte radera");
+      return;
+    }
+    if (toast?.summary.id === t.id) closeToast();
+    trashedIds.delete(t.id);
+    setTrash((prev) => (prev ?? []).filter((d) => d.id !== t.id));
+    if (trashOpenId === t.id) setTrashOpenId(null);
+  };
+
+  const onEmptyTrash = async () => {
+    const n = trash?.length ?? 0;
+    if (!n) return;
+    const what = n === 1 ? "1 anteckning" : `${n} anteckningar`;
+    if (!window.confirm(`Töm papperskorgen? ${what} raderas permanent. Det går inte att ångra.`)) return;
+    try {
+      await emptyTrash();
+    } catch {
+      flashTrash("Kunde inte tömma papperskorgen");
+      return;
+    }
+    closeToast();
+    trashedIds.clear();
+    setTrash([]);
+    setTrashOpenId(null);
   };
 
   const allTags = [...new Set((docs ?? []).map((d) => d.tag).filter((t): t is string => !!t))].sort((a, b) =>
@@ -614,6 +713,22 @@ function Shell() {
           </button>
           </div>
         </div>
+        {view === "trash" ? (
+          <TrashPanel
+            trash={trash}
+            openId={trashOpenId}
+            msg={trashMsg}
+            onClose={closeTrash}
+            onOpen={(id) => {
+              setTrashOpenId(id);
+              setShowList(false);
+            }}
+            onRestore={(t) => void onRestore(t)}
+            onDeleteForever={(t) => void onDeleteForever(t)}
+            onEmpty={() => void onEmptyTrash()}
+          />
+        ) : (
+        <>
         <div className="search-wrap">
           <input
             type="search"
@@ -709,13 +824,50 @@ function Shell() {
             )}
           </div>
         )}
+        </>
+        )}
         {supabase && (
-          <button type="button" className="signout" onClick={() => void supabase?.auth.signOut()}>
-            Logga ut
-          </button>
+          <div className="sidebar-foot">
+            <button
+              type="button"
+              className={`trash-btn ${view === "trash" ? "on" : ""}`}
+              onClick={() => (view === "trash" ? closeTrash() : openTrash())}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" />
+              </svg>
+              Papperskorg
+            </button>
+            <button type="button" className="signout" onClick={() => void supabase?.auth.signOut()}>
+              Logga ut
+            </button>
+          </div>
         )}
       </aside>
       <div className={`main ${showList ? "" : "open"}`}>
+        {view === "trash" ? (
+          trashOpenId ? (
+            <TrashViewer
+              key={trashOpenId}
+              docId={trashOpenId}
+              item={trash?.find((d) => d.id === trashOpenId)}
+              onBack={() => setShowList(true)}
+              onRestore={(t) => void onRestore(t)}
+              onDeleteForever={(t) => void onDeleteForever(t)}
+            />
+          ) : (
+            <div className="win">
+              <header className="bar">
+                <button type="button" className="back" onClick={() => setShowList(true)} aria-label="Tillbaka till papperskorgen">
+                  <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M15 5l-7 7 7 7" />
+                  </svg>
+                </button>
+              </header>
+              <div className="empty-state">Välj en anteckning i papperskorgen för att läsa den</div>
+            </div>
+          )
+        ) : (
         <Editor
           key={activeId}
           docId={activeId}
@@ -728,15 +880,147 @@ function Shell() {
           latest={latest}
           onOpenLatest={() => latest && onSelect(latest.id)}
         />
+        )}
       </div>
-      {trashed && (
-        <div className="undo-toast" role="status">
+      {toast && (
+        <div className="undo-toast" role="status" key={toast.key}>
           <span>Anteckningen slängd</span>
-          <button type="button" onClick={onUndo}>
+          <button type="button" onClick={() => void onUndo()}>
             Ångra
           </button>
+          <span className="undo-bar" style={{ animationDuration: `${UNDO_MS}ms` }} aria-hidden="true" />
         </div>
       )}
+    </div>
+  );
+}
+
+/** Papperskorgen i sidofältet: slängda anteckningar, senast slängd överst. */
+function TrashPanel({
+  trash,
+  openId,
+  msg,
+  onClose,
+  onOpen,
+  onRestore,
+  onDeleteForever,
+  onEmpty,
+}: {
+  trash: TrashedDoc[] | undefined;
+  openId: string | null;
+  msg: string;
+  onClose: () => void;
+  onOpen: (id: string) => void;
+  onRestore: (t: TrashedDoc) => void;
+  onDeleteForever: (t: TrashedDoc) => void;
+  onEmpty: () => void;
+}) {
+  return (
+    <>
+      <div className="trash-head">
+        <button type="button" className="trash-back" onClick={onClose} aria-label="Tillbaka till anteckningarna">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 5l-7 7 7 7" />
+          </svg>
+          Anteckningar
+        </button>
+        <h2 className="trash-title">Papperskorg</h2>
+        <p className="trash-note">{msg || "Raderas automatiskt efter 30 dagar"}</p>
+        {trash && trash.length > 0 && (
+          <button type="button" className="trash-empty-btn" onClick={onEmpty}>
+            Töm papperskorgen
+          </button>
+        )}
+      </div>
+      <div className="notes">
+        {trash === undefined && <div className="notes-empty">Laddar…</div>}
+        {trash?.length === 0 && <div className="notes-empty">Papperskorgen är tom</div>}
+        {trash?.map((t) => (
+          <div key={t.id} className={`trash-row ${t.id === openId ? "active" : ""}`}>
+            <button type="button" className="note-item" onClick={() => onOpen(t.id)}>
+              <span className="note-title">{t.title || "Namnlöst"}</span>
+              <span className="note-meta">
+                <span className="note-time">Slängd {trashedWhen(t.deleted_at)}</span>
+              </span>
+              <span className="note-meta">
+                <span className="note-preview">{(t.content_text || "Tomt").replace(/\s+/g, " ").slice(0, 80)}</span>
+              </span>
+            </button>
+            <div className="trash-actions">
+              <button type="button" className="trash-restore" onClick={() => onRestore(t)}>
+                Återställ
+              </button>
+              <button type="button" className="trash-delete" onClick={() => onDeleteForever(t)}>
+                Radera permanent
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** En slängd anteckning: går att läsa men inte redigera. */
+function TrashViewer({
+  docId,
+  item,
+  onBack,
+  onRestore,
+  onDeleteForever,
+}: {
+  docId: string;
+  item?: TrashedDoc;
+  onBack: () => void;
+  onRestore: (t: TrashedDoc) => void;
+  onDeleteForever: (t: TrashedDoc) => void;
+}) {
+  const [doc, setDoc] = useState<Doc | null | undefined>(undefined);
+  const editor = useEditor({ extensions: [StarterKit], content: "", editable: false });
+
+  useEffect(() => {
+    loadTrashedDoc(docId)
+      .then(setDoc)
+      .catch(() => setDoc(null));
+  }, [docId]);
+
+  useEffect(() => {
+    if (editor && doc?.mode === "rich") editor.commands.setContent(doc.content_html, { emitUpdate: false });
+  }, [editor, doc]);
+
+  return (
+    <div className="win">
+      <header className="bar">
+        <button type="button" className="back" onClick={onBack} aria-label="Tillbaka till papperskorgen" title="Papperskorg">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 5l-7 7 7 7" />
+          </svg>
+        </button>
+        <h1 className="title title-static">{doc?.title || item?.title || "Namnlöst"}</h1>
+      </header>
+      <div className="save-box-wrap">
+        <span className="trash-badge">
+          {item ? `Slängd ${trashedWhen(item.deleted_at)} · kan inte redigeras` : "I papperskorgen · kan inte redigeras"}
+        </span>
+        {item && (
+          <>
+            <button type="button" className="save-box" onClick={() => onRestore(item)}>
+              Återställ
+            </button>
+            <button type="button" className="save-box secondary trash-delete-big" onClick={() => onDeleteForever(item)}>
+              Radera permanent
+            </button>
+          </>
+        )}
+      </div>
+      <main className="page">
+        {doc === undefined && <div className="loading">Laddar…</div>}
+        {doc === null && <div className="loading">Anteckningen finns inte längre i papperskorgen</div>}
+        <div hidden={doc?.mode !== "rich"}>
+          <EditorContent editor={editor} />
+        </div>
+        {doc && doc.mode !== "rich" && <div className="plain plain-read">{doc.content_text}</div>}
+      </main>
     </div>
   );
 }
@@ -909,11 +1193,13 @@ function Editor({
 
   const flush = useCallback(async () => {
     if (!supabase) return;
+    // Slängd anteckning: spara inget mer, den ligger i papperskorgen som den var när den slängdes.
+    if (trashedIds.has(doc.current.id)) return;
     setStatus("saving");
     try {
       // Tom anteckning (ingen text) sparas inte – och tas bort om den redan fanns sparad.
       if (!doc.current.content_text.trim()) {
-        await deleteDoc(doc.current.id);
+        await deleteEmptyDoc(doc.current.id);
         setStatus("idle");
         onEmptied(doc.current.id);
         return;
@@ -1176,6 +1462,16 @@ function Editor({
 
   const onShare = () => setShareOpen((v) => !v);
 
+  // Spara det senast skrivna först, så det följer med till papperskorgen.
+  const onTrashClick = async () => {
+    if (timer.current) {
+      window.clearTimeout(timer.current);
+      timer.current = undefined;
+      await flush();
+    }
+    onDelete();
+  };
+
   useEffect(() => {
     if (!shareOpen) return;
     const close = (e: PointerEvent) => {
@@ -1332,7 +1628,7 @@ function Editor({
             </div>
           )}
         </div>
-        <button type="button" className="save-box secondary" onClick={onDelete}>
+        <button type="button" className="save-box secondary" onClick={() => void onTrashClick()}>
           Släng
         </button>
         {gdocLink && (

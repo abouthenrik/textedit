@@ -163,3 +163,35 @@ body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans);-webkit-font
 .ctx-menu button{border:0;border-radius:8px;background:transparent;color:var(--fg);font:600 13.5px var(--sans);text-align:left;padding:9px 12px;cursor:pointer}
 .ctx-menu button:hover{background:var(--hover)}
 .gdoc-link{background:#151515;color:#fff;text-decoration:none}
+
+/* Papperskorg */
+.sidebar-foot{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom)) 12px}
+.sidebar-foot .signout{margin-top:0;padding:8px 6px}
+.trash-btn{display:flex;align-items:center;gap:7px;height:32px;border:0;border-radius:999px;background:var(--hover);color:var(--fg);font:600 12.5px var(--sans);padding:0 14px;cursor:pointer}
+.trash-btn:hover{filter:brightness(.96)}
+.trash-btn.on{background:#151515;color:#fff}
+.trash-head{padding:2px 18px 6px}
+.trash-back{display:flex;align-items:center;gap:4px;margin-left:-6px;border:0;border-radius:8px;background:transparent;color:var(--mute);font:600 12.5px var(--sans);padding:4px 6px;cursor:pointer}
+.trash-back:hover{background:var(--hover);color:var(--fg)}
+.trash-title{margin:8px 0 2px;font:800 22px/1.2 var(--brand);color:var(--fg)}
+.trash-note{margin:0 0 10px;font-size:12px;color:var(--mute)}
+.trash-empty-btn{height:30px;border:0;border-radius:999px;background:transparent;box-shadow:inset 0 0 0 1px var(--destructive);color:var(--destructive);font:700 12px var(--sans);padding:0 13px;cursor:pointer}
+.trash-empty-btn:hover{background:var(--destructive);color:#fff}
+.trash-row{margin-bottom:6px;border-radius:var(--radius)}
+.trash-row.active,.trash-row.active .note-item{background:var(--hover)}
+.trash-row .note-item{padding-bottom:6px}
+.trash-actions{display:flex;gap:6px;padding:0 12px 10px}
+.trash-actions button{height:28px;border:0;border-radius:999px;font:700 11.5px var(--sans);padding:0 12px;cursor:pointer}
+.trash-restore{background:#b3e7fa;color:#151515}
+.trash-restore:hover{filter:brightness(.96)}
+.trash-delete{background:transparent;color:var(--mute)}
+.trash-delete:hover{background:var(--destructive);color:#fff}
+.title-static{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trash-badge{display:flex;align-items:center;height:32px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--fg);font:600 12px var(--sans)}
+.trash-delete-big:hover{background:var(--destructive);color:#fff}
+.plain-read{white-space:pre-wrap;word-wrap:break-word}
+
+/* Nedräkning i Ångra-toasten: stapeln krymper på fem sekunder */
+.undo-toast{overflow:hidden}
+.undo-bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--accent);transform-origin:left;animation:undo-shrink linear forwards}
+@keyframes undo-shrink{from{transform:scaleX(1)}to{transform:scaleX(0)}}
