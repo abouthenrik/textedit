@@ -72,6 +72,8 @@ const linkOnly = (t: string) => {
   const v = t.trim();
   return /^https?:\/\/\S+$/i.test(v) ? v : null;
 };
+/** Hämtade artiklar får den här taggen och ligger i mappen Artiklar högst upp i listan. */
+const ARTICLE_TAG = "Artiklar";
 type Article = { title: string; text: string; url: string; site: string; byline: string | null };
 
 /** url: hämta sidan. { url, html }: sidan som den redan syns i den inloggade webbläsaren (bokmärket "Till txt"). */
@@ -427,13 +429,13 @@ function Shell() {
       .catch(() => setDocs([]));
   }, []);
 
-  const importNote = useCallback(async (text: string, name: string, handle?: FileSystemFileHandle) => {
+  const importNote = useCallback(async (text: string, name: string, handle?: FileSystemFileHandle, asTag?: string) => {
     if (!supabase) return;
     const title = name.replace(/\.txt$/i, "") || "Namnlöst";
     // Samma filnamn delat igen -> uppdatera den anteckningen istället för att skapa en till kopia.
     const existing = docsRef.current?.find((d) => d.title === title);
     const id = existing?.id ?? crypto.randomUUID();
-    const tag = existing?.tag ?? null;
+    const tag = asTag ?? existing?.tag ?? null;
     const full: Doc = { id, title, content_html: textToHtml(text), content_text: text, mode: "plain", tag };
     await saveDoc(full);
     if (handle) fileHandles.set(id, handle);
@@ -479,7 +481,7 @@ function Shell() {
         if (link && text.length < 600) {
           try {
             const a = await fetchArticle(link);
-            await importNote(articleBody(a), a.title);
+            await importNote(articleBody(a), a.title, undefined, ARTICLE_TAG);
             return;
           } catch {
             // gick inte att hämta artikeln – spara det som delades, som förut
@@ -504,7 +506,7 @@ function Shell() {
       window.history.replaceState(null, "", location.pathname);
       try {
         const a = await fetchArticle({ url: d.url, html: d.html });
-        await importNote(articleBody(a), a.title);
+        await importNote(articleBody(a), a.title, undefined, ARTICLE_TAG);
       } catch (err) {
         window.alert((err as Error).message || "Kunde inte hämta artikeln");
       }
@@ -733,9 +735,11 @@ function Shell() {
 
   const q = query.trim().toLowerCase();
   const activeTag = allTags.includes(tagFilter) ? tagFilter : "";
+  // Artiklarna ligger i sin egen mapp och syns inte bland vanliga texter (men hittas när man söker).
+  const articleCount = (docs ?? []).filter((d) => d.tag === ARTICLE_TAG).length;
   const filteredDocs = (docs ?? []).filter(
     (d) =>
-      (!activeTag || d.tag === activeTag) &&
+      (activeTag ? d.tag === activeTag : q || d.tag !== ARTICLE_TAG) &&
       (!q ||
         d.title.toLowerCase().includes(q) ||
         d.content_text.toLowerCase().includes(q) ||
@@ -819,9 +823,26 @@ function Shell() {
           )}
         </div>
         <div className="notes">
+          {!q && activeTag === ARTICLE_TAG && (
+            <button type="button" className="folder-row back" onClick={() => setTagFilter("")}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
+              <span className="folder-name">Alla texter</span>
+            </button>
+          )}
+          {!q && !activeTag && articleCount > 0 && (
+            <button type="button" className="folder-row" onClick={() => setTagFilter(ARTICLE_TAG)}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              </svg>
+              <span className="folder-name">Artiklar</span>
+              <span className="folder-count">{articleCount}</span>
+            </button>
+          )}
           {docs === undefined && <div className="notes-empty">Laddar…</div>}
           {docs?.length === 0 && <div className="notes-empty">Inga anteckningar än</div>}
-          {docs && docs.length > 0 && filteredDocs.length === 0 && (
+          {docs && docs.length > 0 && filteredDocs.length === 0 && (q || activeTag) && (
             <div className="notes-empty">{q ? `Inga träffar på "${query}"` : "Inga anteckningar med den taggen"}</div>
           )}
           {filteredDocs.map((d) => (
@@ -1571,7 +1592,8 @@ function Editor({
       if (doc.current.mode === "rich") editor?.commands.setContent(textToHtml(body));
       else onPlain(body);
       onTitle(a.title);
-      flashPaste("Artikel hämtad ✓");
+      setDocTag(ARTICLE_TAG);
+      flashPaste("Artikel hämtad, ligger i Artiklar ✓");
     } catch (err) {
       if (doc.current.mode === "rich") editor?.commands.setContent(textToHtml(url));
       else onPlain(url);
