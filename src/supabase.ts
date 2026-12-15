@@ -107,6 +107,13 @@ export async function deleteEmptyDoc(id: string) {
 }
 
 /** Släng: lägg anteckningen i papperskorgen. updated_at rörs inte, så den hamnar på sin gamla plats om den återställs. */
+/** Lägg en anteckning i en mapp (sätt taggen), eller ta den ur mappen (null). */
+export async function setDocTag(id: string, tag: string | null) {
+  if (!supabase) return;
+  const { error } = await supabase.from("documents").update({ tag }).eq("id", id);
+  if (error) throw error;
+}
+
 export async function trashDoc(id: string) {
   if (!supabase) return;
   const { error } = await supabase.from("documents").update({ deleted_at: new Date().toISOString() }).eq("id", id);

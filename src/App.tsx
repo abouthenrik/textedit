@@ -23,6 +23,7 @@ import {
   loadTrashedDoc,
   renameTag,
   saveDoc,
+  setDocTag as saveDocTag,
   supabase,
   trashDoc,
   untrashDoc,
@@ -594,6 +595,87 @@ function Shell() {
     setDocs((prev) => [summary, ...(prev ?? []).filter((d) => d.id !== summary.id)]);
   }, []);
 
+  // Flytta till mapp: dra en text till en mapp så får den mappens tagg. Till "Alla texter" = ur mappen.
+  const [tagPush, setTagPush] = useState<{ id: string; tag: string | null; n: number } | null>(null);
+  const moveToFolder = useCallback(async (id: string, tag: string | null) => {
+    setMenu(null);
+    const before = docsRef.current?.find((d) => d.id === id);
+    if (!before || before.tag === tag) return;
+    setDocs((prev) => (prev ?? []).map((d) => (d.id === id ? { ...d, tag } : d)));
+    setTagPush((p) => ({ id, tag, n: (p?.n ?? 0) + 1 }));
+    try {
+      await saveDocTag(id, tag);
+    } catch {
+      setDocs((prev) => (prev ?? []).map((d) => (d.id === id ? { ...d, tag: before.tag } : d)));
+      setTagPush((p) => ({ id, tag: before.tag, n: (p?.n ?? 0) + 1 }));
+    }
+  }, []);
+
+  type Moving = { id: string; title: string; sx: number; sy: number; x: number; y: number; touch: boolean; moved: boolean };
+  const [moving, setMoving] = useState<Moving | null>(null);
+  const [dropOn, setDropOn] = useState<string | null | undefined>(undefined);
+  const movingRef = useRef<Moving | null>(null);
+  const startMove = (id: string, x: number, y: number, touch: boolean) => {
+    const d = docsRef.current?.find((x) => x.id === id);
+    const m = { id, title: d?.title || "Namnlöst", sx: x, sy: y, x, y, touch, moved: !touch };
+    movingRef.current = m;
+    setMoving(m);
+  };
+  useEffect(() => {
+    if (!moving) return;
+    // undefined = inte över någon mapp, null = över "Alla texter", text = över den mappen
+    const target = (x: number, y: number): string | null | undefined => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop]");
+      if (!el) return undefined;
+      return el.dataset.drop || null;
+    };
+    const move = (x: number, y: number) => {
+      const m = movingRef.current;
+      if (!m) return;
+      const next = { ...m, x, y, moved: m.moved || Math.hypot(x - m.sx, y - m.sy) > 10 };
+      movingRef.current = next;
+      setMoving(next);
+      setDropOn(target(x, y));
+    };
+    const finish = (x: number, y: number, cancelled = false) => {
+      const m = movingRef.current;
+      movingRef.current = null;
+      setMoving(null);
+      setDropOn(undefined);
+      if (!m || cancelled) return;
+      // Fingret hölls kvar utan att dra: visa menyn som förut.
+      if (m.touch && !m.moved) {
+        setMenu({ x: m.sx, y: m.sy, id: m.id });
+        return;
+      }
+      const t = target(x, y);
+      if (t !== undefined) void moveToFolder(m.id, t);
+    };
+    const onPMove = (e: PointerEvent) => e.pointerType === "mouse" && move(e.clientX, e.clientY);
+    const onPUp = (e: PointerEvent) => e.pointerType === "mouse" && finish(e.clientX, e.clientY);
+    const onTMove = (e: TouchEvent) => {
+      e.preventDefault(); // listan ska inte scrolla medan man drar
+      const t = e.touches[0];
+      if (t) move(t.clientX, t.clientY);
+    };
+    const onTEnd = (e: TouchEvent) => {
+      const t = e.changedTouches[0];
+      finish(t?.clientX ?? 0, t?.clientY ?? 0, e.type === "touchcancel" && !!movingRef.current?.moved);
+    };
+    document.addEventListener("pointermove", onPMove);
+    document.addEventListener("pointerup", onPUp);
+    document.addEventListener("touchmove", onTMove, { passive: false });
+    document.addEventListener("touchend", onTEnd);
+    document.addEventListener("touchcancel", onTEnd);
+    return () => {
+      document.removeEventListener("pointermove", onPMove);
+      document.removeEventListener("pointerup", onPUp);
+      document.removeEventListener("touchmove", onTMove);
+      document.removeEventListener("touchend", onTEnd);
+      document.removeEventListener("touchcancel", onTEnd);
+    };
+  }, [moving !== null, moveToFolder]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const onRenameTag = useCallback(async (from: string, to: string) => {
     await renameTag(from, to);
     setDocs((prev) => (prev ?? []).map((d) => (d.tag === from ? { ...d, tag: to } : d)));
@@ -830,7 +912,12 @@ function Shell() {
         </div>
         <div className="notes">
           {!q && activeTag && (
-            <button type="button" className="folder-row back" onClick={() => setTagFilter("")}>
+            <button
+              type="button"
+              className={`folder-row back ${moving && dropOn === null ? "drop" : ""}`}
+              data-drop=""
+              onClick={() => setTagFilter("")}
+            >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M15 5l-7 7 7 7" />
               </svg>
@@ -840,7 +927,13 @@ function Shell() {
           {!q &&
             !activeTag &&
             folders.map(([t, n]) => (
-              <button key={t} type="button" className="folder-row" onClick={() => setTagFilter(t)}>
+              <button
+                key={t}
+                type="button"
+                className={`folder-row ${moving && dropOn === t ? "drop" : ""}`}
+                data-drop={t}
+                onClick={() => setTagFilter(t)}
+              >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
                 </svg>
@@ -864,6 +957,7 @@ function Shell() {
                 else onSelect(d.id);
               }}
               onMenu={(x, y) => setMenu({ x, y, id: d.id })}
+              onMoveStart={(x, y, touch) => startMove(d.id, x, y, touch)}
               onDelete={() => onDelete(d.id)}
               onTrash={() => onDelete(d.id)}
             />
@@ -882,8 +976,13 @@ function Shell() {
             </button>
           </div>
         )}
+        {moving?.moved && (
+          <div className="move-ghost" style={{ left: moving.x + 12, top: moving.y + 12 }}>
+            {dropOn === undefined ? moving.title : dropOn === null ? "Ta ur mappen" : `Till ${dropOn}`}
+          </div>
+        )}
         {menu && (
-          <div className="ctx-menu" role="menu" style={{ left: Math.min(menu.x, window.innerWidth - 230), top: Math.min(menu.y, window.innerHeight - 150) }}>
+          <div className="ctx-menu" role="menu" style={{ left: Math.min(menu.x, window.innerWidth - 230), top: Math.min(menu.y, window.innerHeight - 150 - 40 * folders.length) }}>
             <button
               type="button"
               role="menuitem"
@@ -907,6 +1006,25 @@ function Shell() {
                 Avbryt markering
               </button>
             )}
+            {(() => {
+              const cur = docs?.find((d) => d.id === menu.id)?.tag ?? null;
+              return (
+                <>
+                  {folders
+                    .filter(([t]) => t !== cur)
+                    .map(([t]) => (
+                      <button key={t} type="button" role="menuitem" onClick={() => void moveToFolder(menu.id, t)}>
+                        Flytta till {t}
+                      </button>
+                    ))}
+                  {cur && folderTags.has(cur) && (
+                    <button type="button" role="menuitem" onClick={() => void moveToFolder(menu.id, null)}>
+                      Ta ur mappen {cur}
+                    </button>
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
         </>
@@ -964,6 +1082,7 @@ function Shell() {
           onDelete={() => onDelete(activeId)}
           latest={latest}
           onOpenLatest={() => latest && onSelect(latest.id)}
+          tagPush={tagPush?.id === activeId ? tagPush : null}
         />
         )}
       </div>
@@ -1119,12 +1238,14 @@ function NoteRow({
   onMenu,
   onDelete,
   onTrash,
+  onMoveStart,
 }: {
   d: DocSummary;
   active: boolean;
   mark: number;
   onSelect: (e: ReactMouseEvent) => void;
   onMenu: (x: number, y: number) => void;
+  onMoveStart: (x: number, y: number, touch: boolean) => void;
   onDelete: () => void;
   onTrash: () => void;
 }) {
@@ -1134,7 +1255,11 @@ function NoteRow({
   const [dragging, setDragging] = useState(false);
   const [gone, setGone] = useState(false);
 
+  const lastPointer = useRef("mouse");
+  const movedAway = useRef(false);
   const onPointerDown = (e: ReactPointerEvent) => {
+    lastPointer.current = e.pointerType;
+    movedAway.current = false;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     start.current = { x: e.clientX, y: e.clientY };
   };
@@ -1146,7 +1271,12 @@ function NoteRow({
     if (!dragging) {
       if (Math.abs(rawX) < 10 && Math.abs(rawY) < 10) return;
       if (Math.abs(rawY) > Math.abs(rawX)) {
-        start.current = null; // vertikal rörelse – låt listan scrolla istället
+        // Med musen: dra upp eller ner för att flytta texten till en mapp. Med fingret: låt listan scrolla.
+        if (e.pointerType === "mouse") {
+          movedAway.current = true;
+          onMoveStart(start.current.x, start.current.y, false);
+        }
+        start.current = null;
         return;
       }
       setDragging(true);
@@ -1187,13 +1317,19 @@ function NoteRow({
           e.preventDefault();
           start.current = null;
           setDx(0);
-          onMenu(e.clientX, e.clientY);
+          // Mobilen: håll kvar fingret och dra till en mapp. Släpper man utan att dra visas menyn.
+          if (lastPointer.current === "touch") onMoveStart(e.clientX, e.clientY, true);
+          else onMenu(e.clientX, e.clientY);
         }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onClick={(e) => {
+          if (movedAway.current) {
+            movedAway.current = false;
+            return;
+          }
           if (!dragging && Math.abs(dx) < 4) onSelect(e);
         }}
       >
@@ -1227,7 +1363,9 @@ function Editor({
   onDelete,
   latest,
   onOpenLatest,
+  tagPush,
 }: {
+  tagPush?: { tag: string | null; n: number } | null;
   latest?: DocSummary;
   onOpenLatest: () => void;
   docId: string;
@@ -1393,6 +1531,13 @@ function Editor({
     doc.current.title = v || "Namnlöst";
     schedule();
   };
+
+  // Texten flyttades till en mapp i listan medan den är öppen: ta över den nya taggen.
+  useEffect(() => {
+    if (!tagPush) return;
+    doc.current.tag = tagPush.tag;
+    setTag(tagPush.tag);
+  }, [tagPush]);
 
   const setDocTag = (next: string | null) => {
     setTag(next);
