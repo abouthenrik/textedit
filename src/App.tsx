@@ -67,6 +67,28 @@ const textToHtml = (t: string) =>
     .map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`)
     .join("");
 
+// --- Läsläge: en webbadress blir artikelns rena text (hämtas av /api/artikel) ---
+const linkOnly = (t: string) => {
+  const v = t.trim();
+  return /^https?:\/\/\S+$/i.test(v) ? v : null;
+};
+type Article = { title: string; text: string; url: string; site: string; byline: string | null };
+
+async function fetchArticle(url: string): Promise<Article> {
+  const token = (await supabase?.auth.getSession())?.data.session?.access_token;
+  const res = await fetch("/api/artikel", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token ?? ""}` },
+    body: JSON.stringify({ url }),
+  });
+  const j = await res.json().catch(() => ({ error: "Kunde inte hämta artikeln" }));
+  if (!res.ok) throw new Error(j.error || "Kunde inte hämta artikeln");
+  return j as Article;
+}
+
+/** Artikeltexten som den sparas: ev. skribent först, källan sist. */
+const articleBody = (a: Article) => `${a.byline ? `${a.byline}\n\n` : ""}${a.text}\n\nKälla: ${a.site} – ${a.url}`;
+
 // --- Google Docs: skapa ett Google-dokument av texten (bara filer appen själv skapar, scope drive.file) ---
 const GOOGLE_CLIENT_ID = "638600593062-cgmp90hkg5aal05g3nvpng2ggnapipp6.apps.googleusercontent.com";
 type GTokenResponse = { access_token?: string; expires_in?: number; error?: string };
@@ -451,6 +473,17 @@ function Shell() {
         const name = res.headers.get("X-File-Name") || "Delad text.txt";
         const text = await res.text();
         await cache.delete("/__shared-file");
+        // Delad webbsida från Chrome: hämta artikelns text i stället för bara länken.
+        const link = res.headers.get("X-Kind") === "file" ? null : (text.match(/https?:\/\/\S+/i)?.[0] ?? null);
+        if (link && text.length < 600) {
+          try {
+            const a = await fetchArticle(link);
+            await importNote(articleBody(a), a.title);
+            return;
+          } catch {
+            // gick inte att hämta artikeln – spara det som delades, som förut
+          }
+        }
         await importNote(text, name);
       } catch {
         // tyst fel – delningen misslyckades, inget att visa
@@ -1229,6 +1262,14 @@ function Editor({
   const editor = useEditor({
     extensions: [StarterKit, Placeholder.configure({ placeholder: "Skriv något…" })],
     content: "",
+    editorProps: {
+      handlePaste: (_view, event) => {
+        const link = linkOnly(event.clipboardData?.getData("text/plain") ?? "");
+        if (!link || (doc.current.content_text || "").trim()) return false;
+        void pasteArticleRef.current(link);
+        return true;
+      },
+    },
     onUpdate: ({ editor }) => {
       doc.current.content_html = editor.getHTML();
       doc.current.content_text = editor.getText({ blockSeparator: "\n" });
@@ -1492,12 +1533,34 @@ function Editor({
     }
   };
 
+  const flashPaste = (m: string, ms = 2400) => {
+    setPasteMsg(m);
+    if (ms) window.setTimeout(() => setPasteMsg(""), ms);
+  };
+
+  // Läsläge: en webbadress inklistrad i en tom anteckning blir artikelns rena text, med artikelns rubrik som titel.
+  const isEmptyNote = () => !(doc.current.content_text || "").trim();
+  const pasteArticle = async (url: string) => {
+    flashPaste("Hämtar artikel…", 0);
+    try {
+      const a = await fetchArticle(url);
+      const body = articleBody(a);
+      if (doc.current.mode === "rich") editor?.commands.setContent(textToHtml(body));
+      else onPlain(body);
+      onTitle(a.title);
+      flashPaste("Artikel hämtad ✓");
+    } catch (err) {
+      if (doc.current.mode === "rich") editor?.commands.setContent(textToHtml(url));
+      else onPlain(url);
+      flashPaste((err as Error).message || "Kunde inte hämta artikeln", 4000);
+    }
+  };
+  const pasteArticleRef = useRef(pasteArticle);
+  pasteArticleRef.current = pasteArticle;
+
   // Klistra in det som ligger i urklipp där markören står (ersätter markerad text).
   const onPaste = async () => {
-    const flash = (m: string) => {
-      setPasteMsg(m);
-      window.setTimeout(() => setPasteMsg(""), 2400);
-    };
+    const flash = (m: string) => flashPaste(m);
     let text = "";
     try {
       text = await navigator.clipboard.readText();
@@ -1507,6 +1570,11 @@ function Editor({
     }
     if (!text) {
       flash("Urklipp är tomt");
+      return;
+    }
+    const link = linkOnly(text);
+    if (link && isEmptyNote()) {
+      void pasteArticle(link);
       return;
     }
     if (mode === "rich") {
@@ -1705,7 +1773,13 @@ function Editor({
             className="plain"
             value={plain}
             onChange={(e) => onPlain(e.target.value)}
-            placeholder="Skriv något…"
+            onPaste={(e) => {
+              const link = linkOnly(e.clipboardData.getData("text/plain"));
+              if (!link || plain.trim()) return;
+              e.preventDefault();
+              void pasteArticle(link);
+            }}
+            placeholder="Skriv något… eller klistra in en webbadress"
             spellCheck
             autoFocus
           />

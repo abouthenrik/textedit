@@ -1,4 +1,4 @@
-const CACHE = "textedit-v2";
+const CACHE = "textedit-v3";
 const SHARE_CACHE = "textedit-share";
 self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/manifest.webmanifest", "/icon.svg"]))); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== SHARE_CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -8,10 +8,10 @@ async function handleShare(request) {
     const formData = await request.formData();
     const file = formData.get("file");
     const hasFile = file && typeof file !== "string";
-    const text = hasFile ? await file.text() : (formData.get("text") || formData.get("title") || "");
+    const text = hasFile ? await file.text() : [formData.get("text"), formData.get("url")].filter(Boolean).join("\n") || formData.get("title") || "";
     const name = hasFile && file.name ? file.name : "Delad text.txt";
     const cache = await caches.open(SHARE_CACHE);
-    await cache.put("/__shared-file", new Response(text, { headers: { "X-File-Name": name } }));
+    await cache.put("/__shared-file", new Response(text, { headers: { "X-File-Name": name, "X-Kind": hasFile ? "file" : "text" } }));
   } catch {
     // tyst fel – appen öppnas ändå, bara utan förifylld text
   }
