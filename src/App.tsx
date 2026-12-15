@@ -735,11 +735,17 @@ function Shell() {
 
   const q = query.trim().toLowerCase();
   const activeTag = allTags.includes(tagFilter) ? tagFilter : "";
-  // Artiklarna ligger i sin egen mapp och syns inte bland vanliga texter (men hittas när man söker).
-  const articleCount = (docs ?? []).filter((d) => d.tag === ARTICLE_TAG).length;
+  // Mappar: en tagg som finns på två texter eller fler blir en mapp högst upp i listan (Artiklar redan från en).
+  // Texterna i en mapp syns inte bland de vanliga texterna, men hittas när man söker.
+  const tagCounts = new Map<string, number>();
+  for (const d of docs ?? []) if (d.tag) tagCounts.set(d.tag, (tagCounts.get(d.tag) ?? 0) + 1);
+  const folders = [...tagCounts]
+    .filter(([t, n]) => n >= 2 || t === ARTICLE_TAG)
+    .sort(([a], [b]) => (a === ARTICLE_TAG ? -1 : b === ARTICLE_TAG ? 1 : a.localeCompare(b, "sv")));
+  const folderTags = new Set(folders.map(([t]) => t));
   const filteredDocs = (docs ?? []).filter(
     (d) =>
-      (activeTag ? d.tag === activeTag : q || d.tag !== ARTICLE_TAG) &&
+      (activeTag ? d.tag === activeTag : q || !d.tag || !folderTags.has(d.tag)) &&
       (!q ||
         d.title.toLowerCase().includes(q) ||
         d.content_text.toLowerCase().includes(q) ||
@@ -823,7 +829,7 @@ function Shell() {
           )}
         </div>
         <div className="notes">
-          {!q && activeTag === ARTICLE_TAG && (
+          {!q && activeTag && (
             <button type="button" className="folder-row back" onClick={() => setTagFilter("")}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M15 5l-7 7 7 7" />
@@ -831,15 +837,17 @@ function Shell() {
               <span className="folder-name">Alla texter</span>
             </button>
           )}
-          {!q && !activeTag && articleCount > 0 && (
-            <button type="button" className="folder-row" onClick={() => setTagFilter(ARTICLE_TAG)}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              </svg>
-              <span className="folder-name">Artiklar</span>
-              <span className="folder-count">{articleCount}</span>
-            </button>
-          )}
+          {!q &&
+            !activeTag &&
+            folders.map(([t, n]) => (
+              <button key={t} type="button" className="folder-row" onClick={() => setTagFilter(t)}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <span className="folder-name">{t}</span>
+                <span className="folder-count">{n}</span>
+              </button>
+            ))}
           {docs === undefined && <div className="notes-empty">Laddar…</div>}
           {docs?.length === 0 && <div className="notes-empty">Inga anteckningar än</div>}
           {docs && docs.length > 0 && filteredDocs.length === 0 && (q || activeTag) && (

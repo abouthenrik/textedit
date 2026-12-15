@@ -197,7 +197,7 @@ body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans);-webkit-font
 @keyframes undo-shrink{from{transform:scaleX(1)}to{transform:scaleX(0)}}
 
 /* Mappen Artiklar högst upp i listan */
-.folder-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin-bottom:6px;border:0;border-radius:var(--radius);background:var(--hover);color:var(--fg);font:700 14.5px var(--sans);cursor:pointer;text-align:left}
+.folder-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin-bottom:4px;border:0;border-radius:var(--radius);background:var(--hover);color:var(--fg);font:700 14.5px var(--sans);cursor:pointer;text-align:left}
 .folder-row:hover{background:var(--accent-soft)}
 .folder-row.back{background:transparent;font-weight:600;color:var(--mute)}
 .folder-row.back:hover{background:var(--hover);color:var(--fg)}
