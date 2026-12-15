@@ -6,6 +6,12 @@ import { parseHTML } from "linkedom";
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = process.env.VITE_SUPABASE_ANON_KEY;
 
+// Inloggning hos tidningar som Henrik betalar för: cookie-raden från en inloggad webbläsare,
+// sparad som hemlig miljövariabel i Vercel. Skickas bara till tidningens egen adress.
+const SITE_COOKIES = [{ host: "dn.se", cookie: process.env.DN_COOKIE }];
+const cookieFor = (host) =>
+  SITE_COOKIES.find((c) => c.cookie && (host === c.host || host.endsWith(`.${c.host}`)))?.cookie;
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json; charset=utf-8" } });
 
@@ -81,14 +87,30 @@ export async function POST(request) {
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
     "Mozilla/5.0 (compatible; txt-lasläge/1.0)",
   ];
+  // Med inloggning följs omdirigeringar bara inom tidningens egen adress, så inloggningen aldrig skickas vidare.
+  const get = async (target, ua) => {
+    for (let hop = 0; hop < 5; hop++) {
+      const cookie = cookieFor(target.hostname);
+      const r = await fetch(target, {
+        redirect: cookie ? "manual" : "follow",
+        signal: AbortSignal.timeout(12000),
+        headers: {
+          "user-agent": ua,
+          accept: "text/html,application/xhtml+xml",
+          "accept-language": "sv-SE,sv;q=0.9,en;q=0.8",
+          ...(cookie ? { cookie } : {}),
+        },
+      });
+      const loc = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
+      if (!loc) return r;
+      target = new URL(loc, target);
+    }
+    throw new Error("för många omdirigeringar");
+  };
   let res;
   for (const ua of agents) {
     try {
-      res = await fetch(url, {
-        redirect: "follow",
-        signal: AbortSignal.timeout(12000),
-        headers: { "user-agent": ua, accept: "text/html,application/xhtml+xml", "accept-language": "sv-SE,sv;q=0.9,en;q=0.8" },
-      });
+      res = await get(url, ua);
     } catch {
       res = undefined;
       continue;
