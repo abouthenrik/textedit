@@ -62,15 +62,19 @@ function htmlToText(html) {
 export async function POST(request) {
   if (!(await signedIn(request))) return json({ error: "Logga in först" }, 401);
   let url;
+  let body;
   try {
-    const body = await request.json();
+    body = await request.json();
     url = new URL(String(body.url || "").trim());
   } catch {
     return json({ error: "Det där ser inte ut som en webbadress" }, 400);
   }
-  if (!/^https?:$/.test(url.protocol) || blockedHost(url.hostname)) {
-    return json({ error: "Den adressen går inte att hämta" }, 400);
-  }
+  if (!/^https?:$/.test(url.protocol)) return json({ error: "Den adressen går inte att hämta" }, 400);
+
+  // Sidan som den syns i din egen inloggade webbläsare (bokmärket "Till txt") – inget behöver hämtas.
+  if (typeof body.html === "string" && body.html) return extract(body.html, url.href, url);
+
+  if (blockedHost(url.hostname)) return json({ error: "Den adressen går inte att hämta" }, 400);
 
   // Först som en vanlig mobilwebbläsare; vissa sidor stoppar det från servrar, då ett andra försök med ärligt namn.
   const agents = [
@@ -96,13 +100,16 @@ export async function POST(request) {
   const type = res.headers.get("content-type") || "";
   if (type && !/html|xml/i.test(type)) return json({ error: "Adressen pekar inte på en vanlig webbsida" }, 415);
 
-  const html = decode(await res.arrayBuffer(), type);
+  return extract(decode(await res.arrayBuffer(), type), res.url || url.href, url);
+}
+
+function extract(html, pageUrl, url) {
   const { document } = parseHTML(html);
   // Readability behöver veta sidans adress för att förstå länkar och bilder.
   try {
     if (!document.querySelector("base")) {
       const base = document.createElement("base");
-      base.setAttribute("href", res.url || url.href);
+      base.setAttribute("href", pageUrl);
       document.head?.appendChild(base);
     }
   } catch {
@@ -118,7 +125,7 @@ export async function POST(request) {
     title: clean(article.title || document.title || url.hostname),
     byline: article.byline ? clean(article.byline) : null,
     site: article.siteName ? clean(article.siteName) : url.hostname.replace(/^www\./, ""),
-    url: res.url || url.href,
+    url: pageUrl,
     text,
   });
 }

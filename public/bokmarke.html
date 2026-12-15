@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bokmärket Till txt</title>
+<style>
+body{font:17px/1.5 -apple-system,system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;color:#111}
+h1{font-size:24px} h2{font-size:18px;margin-top:32px}
+.bm{display:inline-block;background:#111;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600}
+textarea{width:100%;height:110px;font:12px ui-monospace,monospace}
+button{background:#111;color:#fff;border:0;border-radius:8px;padding:8px 16px;font:inherit;cursor:pointer}
+ol li{margin-bottom:6px}
+</style></head><body>
+<h1>Bokmärket "Till txt"</h1>
+<p>Med bokmärket kommer artiklar du betalar för in i txt. Det tar texten precis som den syns i din webbläsare, där du redan är inloggad hos tidningen.</p>
+<h2>På datorn (Chrome)</h2>
+<ol>
+<li>Visa bokmärkesfältet: <b>Cmd + Shift + B</b>.</li>
+<li>Dra den här knappen upp till bokmärkesfältet: <a class="bm" href="javascript:(()=&gt;{const A=&#x27;https://txt.xn--drmland-b1a.se&#x27;;const d=document.documentElement.cloneNode(true);d.querySelectorAll(&#x27;script,style,noscript,svg,iframe,link,template,picture source,form&#x27;).forEach(e=&gt;e.remove());let h=d.outerHTML;if(h.length&gt;4e6){d.querySelectorAll(&#x27;img,video,audio&#x27;).forEach(e=&gt;e.remove());h=d.outerHTML}const u=location.href;const w=window.open(A+&#x27;/?hamta=1&#x27;,&#x27;_blank&#x27;);if(!w){alert(&#x27;Tillåt popup-fönster för den här sidan och försök igen.&#x27;);return}const on=e=&gt;{if(e.origin===A&amp;&amp;e.data===&#x27;txt-redo&#x27;){w.postMessage({typ:&#x27;txt-artikel&#x27;,html:h,url:u},A);removeEventListener(&#x27;message&#x27;,on)}};addEventListener(&#x27;message&#x27;,on)})()">Till txt</a></li>
+<li>Öppna en artikel och klicka på <b>Till txt</b> i bokmärkesfältet. Artikeln öppnas som en ny anteckning i txt.</li>
+</ol>
+<h2>I mobilen (Chrome på Android)</h2>
+<ol>
+<li>Lägg in bokmärket på datorn enligt ovan. Om du är inloggad i Chrome med samma Google-konto kommer det till mobilen av sig själv.</li>
+<li>Öppna artikeln i Chrome i mobilen.</li>
+<li>Tryck i adressfältet, skriv <b>Till txt</b> och välj bokmärket i listan som visas (det har en stjärna).</li>
+</ol>
+<h2>Om du hellre gör bokmärket för hand</h2>
+<p>Gör ett bokmärke av vilken sida som helst, döp det till <b>Till txt</b> och klistra in det här som adress:</p>
+<textarea readonly id="kod">javascript:(()=&gt;{const A=&#x27;https://txt.xn--drmland-b1a.se&#x27;;const d=document.documentElement.cloneNode(true);d.querySelectorAll(&#x27;script,style,noscript,svg,iframe,link,template,picture source,form&#x27;).forEach(e=&gt;e.remove());let h=d.outerHTML;if(h.length&gt;4e6){d.querySelectorAll(&#x27;img,video,audio&#x27;).forEach(e=&gt;e.remove());h=d.outerHTML}const u=location.href;const w=window.open(A+&#x27;/?hamta=1&#x27;,&#x27;_blank&#x27;);if(!w){alert(&#x27;Tillåt popup-fönster för den här sidan och försök igen.&#x27;);return}const on=e=&gt;{if(e.origin===A&amp;&amp;e.data===&#x27;txt-redo&#x27;){w.postMessage({typ:&#x27;txt-artikel&#x27;,html:h,url:u},A);removeEventListener(&#x27;message&#x27;,on)}};addEventListener(&#x27;message&#x27;,on)})()</textarea>
+<p><button onclick="navigator.clipboard.writeText(document.getElementById('kod').value).then(()=>this.textContent='Kopierad')">Kopiera</button></p>
+</body></html>

@@ -74,12 +74,13 @@ const linkOnly = (t: string) => {
 };
 type Article = { title: string; text: string; url: string; site: string; byline: string | null };
 
-async function fetchArticle(url: string): Promise<Article> {
+/** url: hämta sidan. { url, html }: sidan som den redan syns i den inloggade webbläsaren (bokmärket "Till txt"). */
+async function fetchArticle(source: string | { url: string; html: string }): Promise<Article> {
   const token = (await supabase?.auth.getSession())?.data.session?.access_token;
   const res = await fetch("/api/artikel", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${token ?? ""}` },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify(typeof source === "string" ? { url: source } : source),
   });
   const j = await res.json().catch(() => ({ error: "Kunde inte hämta artikeln" }));
   if (!res.ok) throw new Error(j.error || "Kunde inte hämta artikeln");
@@ -489,6 +490,28 @@ function Shell() {
         // tyst fel – delningen misslyckades, inget att visa
       }
     })();
+  }, [importNote]);
+
+  // Bokmärket "Till txt": artikelsidan öppnar appen och skickar sin sida hit, så betalda artiklar
+  // du är inloggad på kommer med. Appen säger "txt-redo" till sidan som öppnade den och väntar på sidan.
+  useEffect(() => {
+    const opener = window.opener as Window | null;
+    if (new URLSearchParams(location.search).get("hamta") !== "1" || !opener) return;
+    const onMsg = async (e: MessageEvent) => {
+      const d = e.data as { typ?: string; html?: string; url?: string } | null;
+      if (e.source !== opener || d?.typ !== "txt-artikel" || typeof d.html !== "string" || typeof d.url !== "string") return;
+      window.removeEventListener("message", onMsg);
+      window.history.replaceState(null, "", location.pathname);
+      try {
+        const a = await fetchArticle({ url: d.url, html: d.html });
+        await importNote(articleBody(a), a.title);
+      } catch (err) {
+        window.alert((err as Error).message || "Kunde inte hämta artikeln");
+      }
+    };
+    window.addEventListener("message", onMsg);
+    opener.postMessage("txt-redo", "*");
+    return () => window.removeEventListener("message", onMsg);
   }, [importNote]);
 
   const onNew = () => {
